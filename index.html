@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MediFind Rwanda</title>
+<style>
+  body {font-family: Arial, sans-serif; margin:0; background:#f9f9f9; background-image: url('https://images.unsplash.com/photo-1588776814546-4d0e58f38a3c?auto=format&fit=crop&w=1950&q=80'); background-size: cover; background-attachment: fixed; color:#333;}
+  header {background:rgba(46,139,87,0.85); color:white; padding:15px; text-align:center; position:sticky; top:0; z-index:100;}
+  header h1 {margin:0; font-size:28px;}
+  nav {background:#3ea37b; display:flex; justify-content:space-around; padding:10px;}
+  nav button {background:#2e8b57; color:white; border:none; padding:10px 15px; border-radius:4px; cursor:pointer;}
+  nav button:hover {background:#246b45;}
+  section {padding:20px; max-width:900px; margin:auto; background:rgba(255,255,255,0.95); border-radius:8px; margin-top:20px;}
+  input, textarea, select, button {padding:10px; font-size:16px; margin:5px 0; border-radius:4px; border:1px solid #ccc;}
+  button {cursor:pointer; background:#2e8b57; color:white; border:none;}
+  button:hover {background:#246b45;}
+  .medicine-card {background:#e6f2ea; padding:10px; margin-bottom:8px; border-radius:6px;}
+  .medicine-card button {margin-left:5px; background:#4CAF50;}
+  .medicine-card button:hover {background:#388E3C;}
+  .hidden {display:none;}
+  .selected {background:#d4edda !important;}
+  h2 {color:#2e8b57;}
+  /* Chat modal */
+  #chatModal {position:fixed; bottom:20px; right:20px; width:320px; background:white; border-radius:8px; box-shadow:0 4px 8px rgba(0,0,0,0.3); display:none; flex-direction:column; z-index:999;}
+  #chatHeader {background:#2e8b57; color:white; padding:10px; border-radius:8px 8px 0 0; cursor:move;}
+  #chatMessages {height:220px; overflow-y:auto; padding:10px; border-top:1px solid #ccc; border-bottom:1px solid #ccc;}
+  #chatInput {display:flex;}
+  #chatInput textarea {flex:1; resize:none; padding:8px;}
+  #chatInput button {margin-left:5px; padding:8px;}
+  .chat-message {margin-bottom:8px; padding:8px 12px; border-radius:12px; max-width:80%; position:relative;}
+  .chat-customer {background:#d4edda; margin-left:auto; text-align:right;}
+  .chat-admin {background:#f0f0f0; margin-right:auto; text-align:left;}
+  .chat-timestamp {font-size:10px; color:#555; margin-top:3px;}
+  .chat-unread {position:absolute; top:2px; right:2px; width:8px; height:8px; background:#007bff; border-radius:50%;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>MediFind Rwanda</h1>
+</header>
+
+<nav>
+  <button onclick="showSection('medicines')">All Medicines</button>
+  <button onclick="showSection('help')">Ask for Help</button>
+  <button onclick="showSection('about')">About Us</button>
+  <button onclick="showSection('admin')">Pharmacy Admin</button>
+</nav>
+
+<section id="medicines">
+  <input type="text" id="searchBox" placeholder="Search medicines..." oninput="filterMedicines()">
+  <label for="sortPrice">Sort pharmacies by price:</label>
+  <select id="sortPrice" onchange="filterMedicines()">
+    <option value="none">None</option>
+    <option value="asc">Cheapest first</option>
+    <option value="desc">Highest first</option>
+  </select>
+  <div id="medicineList"><p>Loading medicines...</p></div>
+</section>
+
+<section id="help" class="hidden">
+  <h2>Contact Admin</h2>
+  <input type="text" id="helpName" placeholder="Your Name">
+  <input type="email" id="helpEmail" placeholder="Your Email">
+  <textarea id="helpMessage" placeholder="Your Message" rows="5"></textarea>
+  <button onclick="sendHelp()">Send Message</button>
+  <p id="helpStatus"></p>
+  <p>Or contact admin directly: <b>sangwajason0@gmail.com</b> / <b>0785657358</b></p>
+</section>
+
+<section id="about" class="hidden">
+  <h2>About MediFind Rwanda</h2>
+  <p>MediFind Rwanda helps you find medicines in pharmacies across Rwanda. Compare prices, view pharmacy locations on map, and contact pharmacies directly.</p>
+</section>
+
+<section id="admin" class="hidden">
+  <h2>Pharmacy Admin Panel</h2>
+  <input type="password" id="adminPass" placeholder="Password">
+  <button onclick="unlockAdmin()">Unlock</button>
+  <div id="adminPanel" class="hidden">
+    <h3>Add / Edit Medicine</h3>
+    <input type="text" id="medName" placeholder="Medicine Name">
+    <input type="text" id="medPrice" placeholder="Price">
+    <input type="text" id="medLocation" placeholder="Location">
+    <input type="text" id="medPharmacy" placeholder="Pharmacy Name">
+    <input type="text" id="medContact" placeholder="Contact Info">
+    <button onclick="saveMedicine()">Update / Add Medicine</button>
+    <p id="updateMessage"></p>
+    <h3>Customer Messages</h3>
+    <div id="chatAdminList"></div>
+  </div>
+</section>
+
+<div id="chatModal">
+  <div id="chatHeader">Chat with Pharmacy <span style="float:right;cursor:pointer;" onclick="closeChat()">✖</span></div>
+  <div id="chatMessages"></div>
+  <div id="chatInput">
+    <textarea id="chatText" rows="2" placeholder="Type your message..."></textarea>
+    <button onclick="sendChat()">Send</button>
+  </div>
+</div>
+
+<script>
+const apiMedicines = 'https://api.sheetbest.com/sheets/26c051fd-1874-4f2d-96cf-952bd4cad2d0';
+const apiChat = 'https://api.sheetbest.com/sheets/YOUR_CHAT_SHEET_ID_HERE'; // Replace with your chat sheet
+
+let medicines=[], selectedPharmacy=null, currentChatPharmacy=null, lastChatTimestamp=null;
+
+// Sections
+function showSection(id){
+  document.querySelectorAll('section').forEach(s=>s.classList.add('hidden'));
+  document.getElementById(id).classList.remove('hidden');
+}
+
+// Load medicines
+async function loadMedicines(){
+  try{
+    const res = await fetch(apiMedicines);
+    medicines = await res.json();
+    displayMedicines(medicines);
+    loadAdminChats();
+  } catch(e){console.error(e);}
+}
+
+// Display medicines
+function displayMedicines(list){
+  const container = document.getElementById('medicineList');
+  container.innerHTML='';
+  if(list.length===0){container.innerHTML='<p>No medicines found.</p>'; return;}
+  const sortOption = document.getElementById('sortPrice')?.value || 'none';
+  const grouped={};
+  list.forEach(m=>{
+    const key=m.Medicine.toLowerCase();
+    if(!grouped[key]) grouped[key]=[];
+    grouped[key].push(m);
+  });
+  Object.keys(grouped).forEach(key=>{
+    let meds=grouped[key];
+    if(sortOption==='asc') meds=meds.sort((a,b)=>parseFloat(a.Price)-parseFloat(b.Price));
+    else if(sortOption==='desc') meds=meds.sort((a,b)=>parseFloat(b.Price)-parseFloat(a.Price));
+    const div=document.createElement('div');
+    div.innerHTML=`<h3>${meds[0].Medicine}</h3>`;
+    meds.forEach(m=>{
+      const card=document.createElement('div');
+      card.className='medicine-card';
+      card.innerHTML=`Price: ${m.Price} RWF - Pharmacy: ${m.Pharmacy} - Location: ${m.Location} 
+        <button onclick="selectPharmacy('${m.Medicine}','${m.Pharmacy}')">Select</button>
+        <button onclick="viewMap('${m.Location}')">View on Map</button>
+        <button onclick="contactPharmacy('${m.Pharmacy}')">Contact Pharmacy</button>
+        <button onclick="openChat('${m.Pharmacy}')">Chat with Pharmacy</button>`;
+      if(selectedPharmacy && selectedPharmacy.medicine===m.Medicine && selectedPharmacy.pharmacy===m.Pharmacy)
+        card.classList.add('selected');
+      div.appendChild(card);
+    });
+    container.appendChild(div);
+  });
+}
+
+function filterMedicines(){
+  const input=document.getElementById('searchBox').value.toLowerCase();
+  displayMedicines(medicines.filter(m=>m.Medicine.toLowerCase().includes(input)));
+}
+
+function selectPharmacy(med,pharm){selectedPharmacy={medicine:med,pharmacy:pharm}; displayMedicines(medicines); alert(`You selected ${pharm} for ${med}`);}
+function viewMap(loc){window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc)}`,'_blank');}
+function contactPharmacy(name){
+  const med=medicines.find(m=>m.Pharmacy===name);
+  if(!med||!med.Contact){alert('Contact not available'); return;}
+  const contact=med.Contact.trim();
+  if(contact.includes('@')) window.location.href=`mailto:${contact}`;
+  else window.location.href=`tel:${contact}`;
+}
+function sendHelp(){
+  const name=document.getElementById('helpName').value,email=document.getElementById('helpEmail').value,msg=document.getElementById('helpMessage').value;
+  if(!name||!email||!msg){document.getElementById('helpStatus').innerText='Fill all fields'; return;}
+  window.location.href=`mailto:sangwajason0@gmail.com?subject=Help request from ${encodeURIComponent(name)}&body=${encodeURIComponent(msg+"\n\nCustomer Email:"+email)}`;
+  alert('Message sent to admin!'); document.getElementById('helpName').value=''; document.getElementById('helpEmail').value=''; document.getElementById('helpMessage').value=''; document.getElementById('helpStatus').innerText='';
+}
+function unlockAdmin(){
+  const pass=document.getElementById('adminPass').value;
+  if(pass==='abanabacu'){document.getElementById('adminPanel').classList.remove('hidden'); document.getElementById('adminPass').value='';} else alert('Wrong password');
+}
+async function saveMedicine(){
+  const name=document.getElementById('medName').value.trim(), price=document.getElementById('medPrice').value.trim(), location=document.getElementById('medLocation').value.trim(), pharmacy=document.getElementById('medPharmacy').value.trim(), contact=document.getElementById('medContact').value.trim();
+  const msg=document.getElementById('updateMessage');
+  if(!name||!price||!location||!pharmacy||!contact){msg.innerText='Fill all fields'; return;}
+  try{
+    const existing=medicines.find(m=>m.Medicine===name && m.Pharmacy===pharmacy);
+    if(existing){await fetch(`${apiMedicines}?Medicine=${encodeURIComponent(name)}&Pharmacy=${encodeURIComponent(pharmacy)}`,{method:'PATCH', headers:{'Content-Type':'application/json'},body:JSON.stringify({Price:price,Location:location,Contact:contact})}); msg.innerText='Medicine updated!';}
+    else {await fetch(apiMedicines,{method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify({Medicine:name,Price:price,Location:location,Pharmacy:pharmacy,Contact:contact})}); msg.innerText='Medicine added!';}
+    document.getElementById('medName').value=''; document.getElementById('medPrice').value=''; document.getElementById('medLocation').value=''; document.getElementById('medPharmacy').value=''; document.getElementById('medContact').value='';
+    setTimeout(loadMedicines,500);
+  } catch(e){console.error(e); msg.innerText='Error saving medicine';}
+}
+
+// Chat functions with timestamps and unread
+function appendChatMessage(text,cls,timestamp,unread=false){
+  const div=document.createElement('div');
+  div.className='chat-message '+cls;
+  div.innerHTML=text + `<div class="chat-timestamp">${new Date(timestamp).toLocaleString()}</div>`;
+  if(unread) div.innerHTML += `<div class="chat-unread"></div>`;
+  const chatDiv=document.getElementById('chatMessages'); chatDiv.appendChild(div);
+  chatDiv.scrollTop = chatDiv.scrollHeight;
+}
+
+async function loadCustomerChat(pharmacy){
+  const chatDiv=document.getElementById('chatMessages'); chatDiv.innerHTML='';
+  try{
+    const res=await fetch(apiChat); const all=await res.json();
+    const filtered=all.filter(c=>c.Pharmacy===pharmacy).sort((a,b)=>new Date(a.Timestamp)-new Date(b.Timestamp));
+    filtered.forEach(c=>{
+      let unread=false;
+      if(c.Sender==='admin' && (!lastChatTimestamp || new Date(c.Timestamp)>new Date(lastChatTimestamp))){
+        unread=true;
+      }
+      appendChatMessage(c.Message,c.Sender==='customer'?'chat-customer':'chat-admin',c.Timestamp,unread);
+    });
+    if(filtered.length>0) lastChatTimestamp=filtered[filtered.length-1].Timestamp;
+  } catch(e){console.error(e);}
+}
+
+setInterval(async ()=>{
+  if(!currentChatPharmacy) return;
+  try{
+    const res=await fetch(apiChat); const all=await res.json();
+    const filtered=all.filter(c=>c.Pharmacy===currentChatPharmacy && c.Sender==='admin');
+    filtered.sort((a,b)=>new Date(a.Timestamp)-new Date(b.Timestamp));
+    filtered.forEach(c=>{
+      if(!lastChatTimestamp || new Date(c.Timestamp) > new Date(lastChatTimestamp)){
+        appendChatMessage(c.Message,'chat-admin',c.Timestamp,true);
+        lastChatTimestamp=c.Timestamp;
+      }
+    });
+  } catch(e){console.error(e);}
+},5000);
+
+function openChat(pharmacy){currentChatPharmacy=pharmacy; document.getElementById('chatModal').style.display='flex'; loadCustomerChat(pharmacy);}
+function closeChat(){document.getElementById('chatModal').style.display='none'; document.getElementById('chatText').value=''; lastChatTimestamp=null;}
+async function sendChat(){
+  const text=document.getElementById('chatText').value.trim(); if(!text||!currentChatPharmacy) return;
+  appendChatMessage(text,'chat-customer',new Date().toISOString());
+  document.getElementById('chatText').value='';
+  try{
+    await fetch(apiChat,{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({Medicine:selectedPharmacy?.medicine||'N/A',Pharmacy:currentChatPharmacy,Sender:'customer',Message:text,Timestamp:new Date().toISOString()})});
+  } catch(e){console.error(e);}
+}
+
+// Admin chat
+async function loadAdminChats(){
+  const container=document.getElementById('chatAdminList'); if(!container) return; container.innerHTML='';
+  try{
+    const res=await fetch(apiChat); const all=await res.json();
+    all.sort((a,b)=>new Date(b.Timestamp)-new Date(a.Timestamp));
+    all.forEach(c=>{
+      const div=document.createElement('div'); div.style.marginBottom='5px';
+      div.innerHTML=`<b>${c.Pharmacy}</b> (${c.Sender}): ${c.Message} <button onclick="adminReply('${c.Pharmacy}','${c.Message}')">Reply</button>`;
+      container.appendChild(div);
+    });
+  } catch(e){console.error(e);}
+}
+async function adminReply(pharmacy,text){
+  const reply=prompt(`Reply to ${pharmacy} (Customer message: "${text}")`); if(!reply) return;
+  try{
+    await fetch(apiChat,{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({Medicine:'N/A',Pharmacy:pharmacy,Sender:'admin',Message:reply,Timestamp:new Date().toISOString()})});
+    loadAdminChats(); if(currentChatPharmacy===pharmacy) loadCustomerChat(pharmacy);
+  } catch(e){console.error(e);}
+}
+
+// Initialize
+loadMedicines();
+</script>
+
+</body>
+</html>
